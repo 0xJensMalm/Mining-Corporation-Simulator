@@ -1,7 +1,8 @@
 // Single source of truth
 const gameState = {
     day: 1,
-    cash: 10000,
+    cash: 4000,
+    mineDepthM: 20,
     reputation: 40,
     morale: 70,
     mineSafety: 60,
@@ -11,14 +12,14 @@ const gameState = {
     events: [],              // strings for the day
     marketBias: 0,           // -2..+2
     prices: {                // last 7 days including today
-      iron: [110,112,111,109,113,115,116],
-      copper: [210,208,205,207,209,212,211],
-      gold: [980,985,990,992,988,991,996]
+      iron: [25,26,24,25,26,27,28],
+      copper: [34,35,38,40,42,37,35],
+      gold: [95,96,95,92,97,97,98]
     },
     staff: [
-      { id:1, name:"Ayo Adebayo",   skill:62, efficiency:85, safety:55, wage:120, injured:false, health:100 },
-      { id:2, name:"Elna Korhonen", skill:70, efficiency:88, safety:60, wage:130, injured:false, health:100 },
-      { id:3, name:"Mika Tanaka",   skill:52, efficiency:80, safety:58, wage:110, injured:false, health:100 }
+      { id:1, name:"Ayo Adebayo",   skill:62, efficiency:85, safety:55, wage:95,  injured:false, health:100 },
+      { id:2, name:"Elna Korhonen", skill:70, efficiency:88, safety:60, wage:115, injured:false, health:100 },
+      { id:3, name:"Mika Tanaka",   skill:52, efficiency:80, safety:58, wage:85,  injured:false, health:100 }
     ],
     applicants: [
         { id:1, name:"Jack Tornly",   skill:100, efficiency:100, safety:55, wage:420, injured:false, health:100 },
@@ -26,24 +27,32 @@ const gameState = {
         { id:3, name:"Sven Svensson",   skill:20, efficiency:33, safety:10, wage:42, injured:false, health:42 }
     ],
     veins: [
-      { id:"V-A2", mineral:"copper", richness:0.74, depth:2, hazard:0.31 },
-      { id:"V-B1", mineral:"iron",   richness:0.61, depth:1, hazard:0.20 },
-      { id:"V-C3", mineral:"gold",   richness:0.40, depth:3, hazard:0.45 }
+      // Start: one iron vein and one shallow copper vein
+      { id:"V-IR1", mineral:"iron",   richness:0.58, depth:1, hazard:0.18, minDepthM: 0 },
+      { id:"V-CU0", mineral:"copper", richness:0.50, depth:1, hazard:0.24, minDepthM: 0 },
+      // Deeper copper veins (require survey)
+      { id:"V-CU1", mineral:"copper", richness:0.60, depth:2, hazard:0.28, minDepthM: 60, requiresTech:'infra-geologist' },
+      { id:"V-CU2", mineral:"copper", richness:0.72, depth:2, hazard:0.32, minDepthM: 80, requiresTech:'infra-geologist' },
+      // Deep gold vein (require survey)
+      { id:"V-AU1", mineral:"gold",   richness:0.42, depth:3, hazard:0.44, minDepthM: 120, requiresTech:'infra-geologist' }
     ],
     assignments: [], // {staffId, veinId}
-    upgrades: { pumps:1, ventilation:0, electricity:0, safetyRoutines:0 },
+    upgrades: { pumps:0, ventilation:0, electricity:0, safetyRoutines:0, storageCapacity:0, security:0, transport:0, workshop:0, protectiveGear:0, training:0, firstAid:0, emergencyDrills:0 },
     tools: [
       { id:'T-1', type:'pickaxe', efficiency:0.08 },
-      { id:'T-2', type:'pickaxe', efficiency:0.08 },
-      { id:'T-3', type:'pickaxe', efficiency:0.08 }
+      { id:'T-2', type:'pickaxe', efficiency:0.08 }
     ],
     toolAssignments: {}, // { [staffId]: { toolId, efficiency } }
-    storehouse: { iron:120, copper:340, gold:5 },
+    storehouse: { iron:0, copper:0, gold:0 },
     lastShift: null // populated by simulation
   };
   
   // Helpers to mutate state
   const State = {
+    // Generic tech progress
+    hasTech(id){ return !!(gameState.tech && gameState.tech[id]); },
+    markTech(id){ if (!gameState.tech) gameState.tech = {}; gameState.tech[id] = true; },
+    purchaseTech(id, cost){ if ((gameState.cash||0) < cost) return false; gameState.cash -= cost; if (!gameState.tech) gameState.tech = {}; gameState.tech[id] = true; return true; },
     nextDay() {
       gameState.day += 1;
       // recover some health; recalc efficiency baseline
@@ -103,7 +112,21 @@ const gameState = {
       if (i >= 0) gameState.assignments.splice(i,1);
     },
   
-    buyUpgrade(key, cost){
+    getUpgradeCost(key){
+      const base = { pumps: 1500, ventilation: 2200, safetyRoutines: 3500, electricity: 12000, storageCapacity: 1000, security: 800, transport: 3000, workshop: 1200, protectiveGear: 900, training: 1400, firstAid: 1000, emergencyDrills: 1600 };
+      const growth = { pumps: 1.6, ventilation: 1.7, safetyRoutines: 1.8, electricity: 2.0, storageCapacity: 1.6, security: 1.5, transport: 1.8, workshop: 1.6, protectiveGear: 1.6, training: 1.7, firstAid: 1.5, emergencyDrills: 1.7 };
+      // Depth upgrade is special: scale modestly
+      base.depth = 1800; growth.depth = 1.6;
+      const lvl = (gameState.upgrades[key]||0);
+      const b = base[key] || 2000;
+      const g = growth[key] || 1.7;
+      // round to nearest 50 for neat prices
+      const price = Math.round((b * Math.pow(g, lvl)) / 50) * 50;
+      return price;
+    },
+
+    buyUpgrade(key, _costIgnored){
+      const cost = State.getUpgradeCost(key);
       if (gameState.cash >= cost){
         gameState.upgrades[key] = (gameState.upgrades[key]||0) + 1;
         gameState.cash -= cost;
@@ -114,9 +137,21 @@ const gameState = {
         if (key === 'electricity') {
           gameState.mineSafety = Math.min(100, (gameState.mineSafety||60) + 3);
         }
+        if (key === 'protectiveGear' || key === 'training' || key === 'firstAid' || key === 'emergencyDrills'){
+          gameState.mineSafety = Math.min(100, (gameState.mineSafety||60) + 2);
+        }
+        if (key === 'depth'){
+          // Each level increases shaft depth by 20 meters
+          gameState.mineDepthM = (gameState.mineDepthM||0) + 20;
+        }
         return true;
       }
       return false;
+    },
+
+    getAvailableVeins(){
+      const depth = gameState.mineDepthM || 0;
+      return (gameState.veins||[]).filter(v => (v.minDepthM||0) <= depth && (!v.requiresTech || (gameState.tech && gameState.tech[v.requiresTech])));
     },
 
     buyTool(type, cost){

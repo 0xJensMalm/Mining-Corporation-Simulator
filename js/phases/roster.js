@@ -2,47 +2,19 @@ function viewRoster(gs, onNext){
     const root = document.createElement('section');
     root.className = 'modal sketch';
   
-    const staffOptions = s => `<option value="${s.id}">${s.name} (sk:${s.skill}/ft:${s.fatigue}${s.injured?'⚕':''})</option>`;
-    const veinOptions = v => `<option value="${v.id}">${v.id} — ${v.mineral} (rich:${Math.round(v.richness*100)}% depth:${v.depth})</option>`;
-  
     root.innerHTML = `
-      <h2>Shift Management <span class="small">/ <a href="#" id="tab-staff">Staff Management</a></span></h2>
+      <h2>Shift Management / <a href="#" id="tab-staff" class="h2-link">Staff Management</a></h2>
       <div class="row mt-8">
         <div class="col" style="flex:2">
           <strong>Staff Overview</strong>
           <table class="table mt-8">
             <thead>
               <tr>
-                <th>Name</th><th>Skill</th><th>Efficiency</th><th>Health</th><th>Wage</th><th>Tool</th><th>Assignment</th>
+                <th>Name</th><th>Skill</th><th>Efficiency</th><th>Health</th><th>Wage</th><th>Tool</th><th>Assign</th><th>Assignment</th>
               </tr>
             </thead>
             <tbody id="tbl-staff"></tbody>
           </table>
-        </div>
-        <div class="col" style="flex:1">
-          <strong>Assign Staff</strong>
-          <table class="table mt-8">
-            <thead><tr><th>Staff</th><th>→</th><th>Assign to</th></tr></thead>
-            <tbody>
-              <tr>
-                <td>
-                  <select id="sel-staff" style="width:100%">
-                    <option value="">(select staff)</option>
-                  </select>
-                </td>
-                <td class="small" style="text-align:center">→</td>
-                <td>
-                  <select id="sel-vein" style="width:100%">
-                    <option value="">(select vein)</option>
-                    ${gs.veins.map(veinOptions).join('')}
-                  </select>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <div class="actions">
-            <button class="btn btn-primary" id="btn-assign" disabled>Assign</button>
-          </div>
         </div>
       </div>
 
@@ -89,24 +61,76 @@ function viewRoster(gs, onNext){
         <td>${Math.max(0, s.health||100)}%</td>
         <td>$${s.wage}</td>
         <td>${toolCell(s)}</td>
+        <td>
+          <button class="btn btn-success assign-btn" data-staff-id="${s.id}">⛏️ Assign</button>
+        </td>
         <td>${assignmentOf(s.id)}</td>
       </tr>
     `).join('');
-  
-    // Fill Staff select with only unassigned staff
-    const selStaff = root.querySelector('#sel-staff');
-    const assignedSet = new Set(gs.assignments.map(a=>a.staffId));
-    selStaff.innerHTML += gs.staff.filter(s=>!assignedSet.has(s.id)).map(staffOptions).join('');
-  
-    // Assign button enable/disable
-    const selVein = root.querySelector('#sel-vein');
-    const btnAssign = root.querySelector('#btn-assign');
-    function updateAssignBtn(){ btnAssign.disabled = !(selStaff.value && selVein.value); }
-    selStaff.addEventListener('change', updateAssignBtn);
-    selVein.addEventListener('change', updateAssignBtn);
-    btnAssign.addEventListener('click', ()=>{
-      State.assign(Number(selStaff.value), selVein.value);
-      const newView = viewRoster(gs, onNext); root.replaceWith(newView);
+
+    // Assign popover helpers
+    function closeAnyAssignPopovers(){
+      document.querySelectorAll('.assign-popover').forEach(el => el.remove());
+      window.removeEventListener('keydown', handleEscClose, true);
+      window.removeEventListener('mousedown', handleOutsideClick, true);
+    }
+    function handleEscClose(e){ if (e.key === 'Escape') closeAnyAssignPopovers(); }
+    function handleOutsideClick(e){
+      const pop = document.querySelector('.assign-popover');
+      if (!pop) return;
+      if (!pop.contains(e.target)) closeAnyAssignPopovers();
+    }
+    function openVeinMenu(staffId, anchor){
+      // Toggle if already open for this staff
+      const existing = document.querySelector(`.assign-popover[data-staff-id="${staffId}"]`);
+      if (existing) { closeAnyAssignPopovers(); return; }
+      closeAnyAssignPopovers();
+      const rect = anchor.getBoundingClientRect();
+      const menu = document.createElement('div');
+      menu.className = 'assign-popover';
+      menu.setAttribute('role','menu');
+      menu.setAttribute('data-staff-id', String(staffId));
+      const currentVein = (gs.assignments.find(a=>a.staffId===staffId)?.veinId) || null;
+      const availableVeins = (typeof State !== 'undefined' && State.getAvailableVeins) ? State.getAvailableVeins() : (gs.veins||[]);
+      menu.innerHTML = `
+        <div class="assign-popover-inner">
+          ${availableVeins.map(v=>{
+            const isCurrent = currentVein === v.id;
+            const label = `${v.id} — ${v.mineral}`;
+            return `<button class="btn btn-ghost menu-item${isCurrent?' is-current':''}" ${isCurrent?'disabled':''} data-vein="${v.id}" data-staff="${staffId}">${isCurrent?'✓ ':''}${label}</button>`;
+          }).join('')}
+        </div>
+      `;
+      document.body.appendChild(menu);
+      // Position below the button
+      const top = Math.min(rect.bottom + 6, window.innerHeight - (menu.offsetHeight + 8));
+      const left = Math.min(rect.left, window.innerWidth - (menu.offsetWidth + 8));
+      menu.style.position = 'fixed';
+      menu.style.top = `${Math.max(8, top)}px`;
+      menu.style.left = `${Math.max(8, left)}px`;
+      // Wire clicks
+      menu.querySelectorAll('.menu-item').forEach(btn => {
+        btn.addEventListener('click', e => {
+          const sid = Number(e.currentTarget.dataset.staff);
+          const veinId = e.currentTarget.dataset.vein;
+          State.assign(sid, veinId);
+          closeAnyAssignPopovers();
+          const newView = viewRoster(gs, onNext); root.replaceWith(newView);
+        });
+      });
+      // Close handlers
+      window.addEventListener('keydown', handleEscClose, true);
+      // Delay to avoid immediate close from originating click
+      setTimeout(()=>{
+        window.addEventListener('mousedown', handleOutsideClick, true);
+      }, 0);
+    }
+
+    // Assign button event binding
+    tbody.querySelectorAll('.assign-btn').forEach(btn => {
+      btn.addEventListener('click', e => {
+        openVeinMenu(Number(e.currentTarget.dataset.staffId), e.currentTarget);
+      });
     });
 
     // Hiring Pool table
@@ -134,7 +158,8 @@ function viewRoster(gs, onNext){
       const s = gs.staff.find(x=>x.id===sid);
       return s ? `<span class="pill" data-sid="${sid}">${s.name} <button class="btn" data-unassign="${sid}" title="Remove" style="padding:2px 6px; margin-left:6px">×</button></span>` : '';
     };
-    tblVeins.innerHTML = gs.veins.map(v=>`
+    const visibleVeins = (typeof State !== 'undefined' && State.getAvailableVeins) ? State.getAvailableVeins() : (gs.veins||[]);
+    tblVeins.innerHTML = visibleVeins.map(v=>`
       <tr>
         <td>${v.id}</td>
         <td>${v.mineral}</td>

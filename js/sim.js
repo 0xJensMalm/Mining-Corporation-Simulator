@@ -28,7 +28,9 @@ function simulateShift(gs){
         const tempPenalty = Math.max(0, Math.min(1, (temp - 22) / (50 - 22))) * 0.5; // up to 50%
         const typePenalty = gs.weatherType === "Heat wave" ? 0.10 : 0; // small additional pressure
         const weatherPenalty = tempPenalty + typePenalty;
-        const base = 0.5*skill + 0.4*v.richness + toolBonus + 0.2*eff - weatherPenalty - v.depth*0.03;
+        // Lighting tech small boost
+        const lightingBoost = (gameState.tech && gameState.tech['infra-lighting']) ? 0.02 : 0;
+        const base = 0.5*skill + 0.4*v.richness + toolBonus + 0.2*eff + lightingBoost - weatherPenalty - v.depth*0.03;
         const prod = Math.max(0, base + (Math.random()-0.5)*0.05); // small noise
   
         if (v.mineral === "iron") iron += prod*6;
@@ -43,13 +45,42 @@ function simulateShift(gs){
         let safety = (gs.mineSafety||60)/100;
         if (gs.weatherType === "Rain") safety *= 0.9; // -10%
         if (gs.weatherType === "Heavy rain") safety *= 0.7; // -30%
-        const baseRisk = 0.01 + hazard*0.015 * (1 - safety); // reduced baseline risk
-        if (Math.random() < baseRisk){
+        // Disaggregate multiple risk types with individual probabilities, scaled down overall
+        const baseRisk = 0.006 + hazard*0.010 * (1 - safety);
+        let roll = Math.random();
+        if (roll < baseRisk){
           const roll = Math.random();
-          let desc = "Minor accident"; let drop = 10;
-          if (roll < 0.4) { desc = "Developed pneumonia due to poor ventilation"; drop = 40; }
-          else if (roll < 0.75) { desc = "Caught a falling rock to the head"; drop = 30; }
-          else if (roll < 0.9) { desc = "Slip and sprain"; drop = 15; }
+          let desc = "Minor accident"; let drop = 8;
+          const gear = (gs.upgrades.protectiveGear||0) * 0.02;
+          const train = (gs.upgrades.training||0) * 0.02;
+          const firstAid = (gs.upgrades.firstAid||0) * 0.01;
+          const drills = (gs.upgrades.emergencyDrills||0) * 0.02;
+          const elec = (gs.upgrades.electricity||0) * 0.01;
+          // Event weights
+          const w = {
+            pneumonia: Math.max(0, 0.25 - vent*0.5 - train*0.4),
+            fallingRock: Math.max(0, 0.22 - train*0.3 - elec*0.2 - gear*0.2),
+            sprain: Math.max(0, 0.20 - gear*0.5 - train*0.2),
+            flooding: Math.max(0, 0.12 - pumps*0.6 - drills*0.4),
+            equipment: Math.max(0, 0.10 - elec*0.3 - train*0.2),
+            electrical: Math.max(0, 0.07 - elec*0.6 - train*0.3),
+            entrapment: Math.max(0, 0.04 - drills*0.5 - train*0.2),
+            toxicGas: Math.max(0, 0.08 - vent*0.6 - train*0.2)
+          };
+          const sum = Object.values(w).reduce((a,b)=>a+b,0) || 1;
+          let pick = Math.random() * sum;
+          let type = 'minor';
+          for (const [k,val] of Object.entries(w)) { if ((pick -= val) <= 0){ type = k; break; } }
+          if (type==='pneumonia'){ desc = "Developed pneumonia due to poor ventilation"; drop = 30; }
+          else if (type==='fallingRock'){ desc = "Caught a falling rock"; drop = 22; }
+          else if (type==='sprain'){ desc = "Slip and sprain"; drop = 12; }
+          else if (type==='flooding'){ desc = "Flash flooding event"; drop = 35; }
+          else if (type==='equipment'){ desc = "Equipment failure"; drop = 16; }
+          else if (type==='electrical'){ desc = "Electrical hazard"; drop = 28; }
+          else if (type==='entrapment'){ desc = "Entrapment"; drop = 26; }
+          else if (type==='toxicGas'){ desc = "Toxic gas exposure"; drop = 24; }
+          // Mitigate final severity by gear/first aid
+          drop = Math.max(5, Math.round(drop * (1 - Math.min(0.35, gear + firstAid))));
           accidents.push({ staff:s.name, type: desc });
           s.injured = true;
           s.health = Math.max(0, (s.health||100) - drop);

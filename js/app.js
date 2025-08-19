@@ -14,6 +14,8 @@ const Phase = {
   
   function updateHeader(gs){
     document.getElementById('hdr-day').textContent = gs.day;
+    const depthEl = document.getElementById('hdr-depth');
+    if (depthEl) depthEl.textContent = (gs.mineDepthM||0) + ' m';
     document.getElementById('hdr-cash').textContent = gs.cash;
     document.getElementById('hdr-rep').textContent = gs.reputation;
     const moraleEl = document.getElementById('hdr-morale');
